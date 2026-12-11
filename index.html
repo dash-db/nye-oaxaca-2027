@@ -1,10 +1,11 @@
+Index
+ · HTML
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>New Year's Eve 2027 — Origin Explorers Oaxaca</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf_viewer.min.css">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { background: #1E1610; }
@@ -18,26 +19,32 @@
     position: relative;
     background: white;
     box-shadow: 0 2px 12px rgba(0,0,0,0.4);
+    overflow: hidden;
   }
   canvas { display: block; width: 100%; height: auto; }
-  /* Annotation layer for clickable links */
-  .annotationLayer {
+ 
+  /* Annotation overlay — sits on top of the canvas */
+  .link-layer {
     position: absolute;
     top: 0; left: 0;
     width: 100%;
     height: 100%;
+    z-index: 10;
+    pointer-events: none;  /* let clicks pass through the layer itself */
   }
-  .annotationLayer a {
+  .link-layer a {
     position: absolute;
     display: block;
-  }
-  .annotationLayer .linkAnnotation > a {
-    width: 100%;
-    height: 100%;
-    display: block;
+    pointer-events: auto;  /* but catch clicks on the actual links */
     cursor: pointer;
+    /* invisible by default, slight highlight on hover */
+    border-radius: 3px;
+    transition: background 0.2s;
   }
-  /* Loading */
+  .link-layer a:hover {
+    background: rgba(212, 169, 106, 0.2);
+  }
+ 
   #loading {
     color: #D4A96A;
     font-family: sans-serif;
@@ -48,90 +55,89 @@
 </style>
 </head>
 <body>
-
+ 
 <div id="pdf-container">
-  <div id="loading">Loading invitation...</div>
+  <div id="loading">Loading invitation…</div>
 </div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs" type="module"></script>
+ 
 <script type="module">
-import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs';
-
+const pdfjsLib = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs');
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs';
+ 
 const container = document.getElementById('pdf-container');
-const loading = document.getElementById('loading');
-
+const loading   = document.getElementById('loading');
+ 
 async function renderPDF() {
   try {
     const pdf = await pdfjsLib.getDocument('Oaxaca-New-Year-2027.pdf').promise;
     loading.remove();
-
+ 
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
-
-      // Use higher scale for crisp rendering
-      const scale = 2;
+ 
+      /* ---- canvas (rendered at 2× for crispness) ---- */
+      const scale    = 2;
       const viewport = page.getViewport({ scale });
-
-      // Page wrapper
+ 
       const wrapper = document.createElement('div');
       wrapper.className = 'page-wrapper';
       wrapper.style.width = '100%';
-      wrapper.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+      wrapper.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
       container.appendChild(wrapper);
-
-      // Canvas
+ 
       const canvas = document.createElement('canvas');
-      canvas.width = viewport.width;
+      canvas.width  = viewport.width;
       canvas.height = viewport.height;
       wrapper.appendChild(canvas);
-
-      const ctx = canvas.getContext('2d');
-      await page.render({ canvasContext: ctx, viewport }).promise;
-
-      // Annotation layer for links
+ 
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+ 
+      /* ---- clickable-link overlay ---- */
       const annotations = await page.getAnnotations();
-      if (annotations.length > 0) {
-        const annotDiv = document.createElement('div');
-        annotDiv.className = 'annotationLayer';
-        wrapper.appendChild(annotDiv);
-
-        const displayViewport = page.getViewport({ scale: 1 });
-
-        annotations.forEach(annot => {
-          if (annot.subtype === 'Link' && annot.url) {
-            const rect = annot.rect;
-            // PDF coordinates: origin bottom-left. Convert to top-left percentages.
-            const left = (rect[0] / displayViewport.width) * 100;
-            const bottom = (rect[1] / displayViewport.height) * 100;
-            const width = ((rect[2] - rect[0]) / displayViewport.width) * 100;
-            const height = ((rect[3] - rect[1]) / displayViewport.height) * 100;
-            const top = 100 - bottom - height;
-
-            const link = document.createElement('a');
-            link.href = annot.url;
-            link.target = '_blank';
-            link.rel = 'noopener';
-            link.style.cssText = `
-              position: absolute;
-              left: ${left}%;
-              top: ${top}%;
-              width: ${width}%;
-              height: ${height}%;
-              cursor: pointer;
-            `;
-            annotDiv.appendChild(link);
-          }
-        });
-      }
+      const links = annotations.filter(a => a.subtype === 'Link');
+      if (!links.length) continue;
+ 
+      const linkLayer = document.createElement('div');
+      linkLayer.className = 'link-layer';
+      wrapper.appendChild(linkLayer);
+ 
+      // base viewport (scale 1) for coordinate math
+      const base = page.getViewport({ scale: 1 });
+ 
+      links.forEach(annot => {
+        // PDF.js stores URLs in .url for safe ones, .unsafeUrl for others
+        const href = annot.url || annot.unsafeUrl || null;
+        if (!href) {
+          console.log('[NYE] Skipped link annotation — no url/unsafeUrl:', annot);
+          return;
+        }
+ 
+        // rect = [x1, y1, x2, y2] in PDF coords (origin = bottom-left)
+        const [x1, y1, x2, y2] = annot.rect;
+        const left   = (x1 / base.width)  * 100;
+        const width  = ((x2 - x1) / base.width) * 100;
+        const height = ((y2 - y1) / base.height) * 100;
+        const top    = (1 - y2 / base.height) * 100;   // flip Y axis
+ 
+        const a = document.createElement('a');
+        a.href   = href;
+        a.target = '_blank';
+        a.rel    = 'noopener noreferrer';
+        a.title  = 'Book now';
+        a.style.cssText =
+          `left:${left}%; top:${top}%; width:${width}%; height:${height}%;`;
+ 
+        linkLayer.appendChild(a);
+        console.log(`[NYE] Link on page ${i}: ${href}  rect=[${left.toFixed(1)}%,${top.toFixed(1)}%,${width.toFixed(1)}%,${height.toFixed(1)}%]`);
+      });
     }
   } catch (err) {
     loading.textContent = 'Could not load the invitation. Please try refreshing.';
-    console.error(err);
+    console.error('[NYE] PDF load error:', err);
   }
 }
-
+ 
 renderPDF();
 </script>
 </body>
