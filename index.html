@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>New Year's Eve 2027 — Origin Explorers Oaxaca</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf_viewer.min.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #1E1610; }
+  #pdf-container {
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 10px 0;
+  }
+  .page-wrapper {
+    margin: 0 auto 12px;
+    position: relative;
+    background: white;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.4);
+  }
+  canvas { display: block; width: 100%; height: auto; }
+  /* Annotation layer for clickable links */
+  .annotationLayer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .annotationLayer a {
+    position: absolute;
+    display: block;
+  }
+  .annotationLayer .linkAnnotation > a {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: pointer;
+  }
+  /* Loading */
+  #loading {
+    color: #D4A96A;
+    font-family: sans-serif;
+    text-align: center;
+    padding: 60px 20px;
+    font-size: 1.1rem;
+  }
+</style>
+</head>
+<body>
+
+<div id="pdf-container">
+  <div id="loading">Loading invitation...</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs" type="module"></script>
+<script type="module">
+import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs';
+
+const container = document.getElementById('pdf-container');
+const loading = document.getElementById('loading');
+
+async function renderPDF() {
+  try {
+    const pdf = await pdfjsLib.getDocument('Oaxaca-New-Year-2027.pdf').promise;
+    loading.remove();
+
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+
+      // Use higher scale for crisp rendering
+      const scale = 2;
+      const viewport = page.getViewport({ scale });
+
+      // Page wrapper
+      const wrapper = document.createElement('div');
+      wrapper.className = 'page-wrapper';
+      wrapper.style.width = '100%';
+      wrapper.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+      container.appendChild(wrapper);
+
+      // Canvas
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      wrapper.appendChild(canvas);
+
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      // Annotation layer for links
+      const annotations = await page.getAnnotations();
+      if (annotations.length > 0) {
+        const annotDiv = document.createElement('div');
+        annotDiv.className = 'annotationLayer';
+        wrapper.appendChild(annotDiv);
+
+        const displayViewport = page.getViewport({ scale: 1 });
+
+        annotations.forEach(annot => {
+          if (annot.subtype === 'Link' && annot.url) {
+            const rect = annot.rect;
+            // PDF coordinates: origin bottom-left. Convert to top-left percentages.
+            const left = (rect[0] / displayViewport.width) * 100;
+            const bottom = (rect[1] / displayViewport.height) * 100;
+            const width = ((rect[2] - rect[0]) / displayViewport.width) * 100;
+            const height = ((rect[3] - rect[1]) / displayViewport.height) * 100;
+            const top = 100 - bottom - height;
+
+            const link = document.createElement('a');
+            link.href = annot.url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.style.cssText = `
+              position: absolute;
+              left: ${left}%;
+              top: ${top}%;
+              width: ${width}%;
+              height: ${height}%;
+              cursor: pointer;
+            `;
+            annotDiv.appendChild(link);
+          }
+        });
+      }
+    }
+  } catch (err) {
+    loading.textContent = 'Could not load the invitation. Please try refreshing.';
+    console.error(err);
+  }
+}
+
+renderPDF();
+</script>
+</body>
+</html>
