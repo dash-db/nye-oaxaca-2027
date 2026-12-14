@@ -1,5 +1,3 @@
-Index
- · HTML
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -22,29 +20,27 @@ Index
     overflow: hidden;
   }
   canvas { display: block; width: 100%; height: auto; }
- 
-  /* Annotation overlay — sits on top of the canvas */
+
   .link-layer {
     position: absolute;
     top: 0; left: 0;
     width: 100%;
     height: 100%;
     z-index: 10;
-    pointer-events: none;  /* let clicks pass through the layer itself */
+    pointer-events: none;
   }
   .link-layer a {
     position: absolute;
     display: block;
-    pointer-events: auto;  /* but catch clicks on the actual links */
+    pointer-events: auto;
     cursor: pointer;
-    /* invisible by default, slight highlight on hover */
     border-radius: 3px;
     transition: background 0.2s;
   }
   .link-layer a:hover {
     background: rgba(212, 169, 106, 0.2);
   }
- 
+
   #loading {
     color: #D4A96A;
     font-family: sans-serif;
@@ -55,90 +51,125 @@ Index
 </style>
 </head>
 <body>
- 
+
 <div id="pdf-container">
   <div id="loading">Loading invitation…</div>
 </div>
- 
-<script type="module">
-const pdfjsLib = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs');
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs';
- 
-const container = document.getElementById('pdf-container');
-const loading   = document.getElementById('loading');
- 
-async function renderPDF() {
-  try {
-    const pdf = await pdfjsLib.getDocument('Oaxaca-New-Year-2027.pdf').promise;
+
+<!-- Classic script (not module) to avoid top-level await issues in Brave -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.min.js"></script>
+<script>
+console.log('[NYE] Script loaded, pdfjsLib:', typeof pdfjsLib !== 'undefined' ? 'found' : 'MISSING');
+
+(function() {
+  var lib = window.pdfjsLib;
+  if (!lib) {
+    document.getElementById('loading').textContent = 'PDF viewer failed to load.';
+    console.error('[NYE] pdfjsLib not on window');
+    return;
+  }
+
+  lib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.worker.min.js';
+
+  var container = document.getElementById('pdf-container');
+  var loading   = document.getElementById('loading');
+
+  lib.getDocument('Oaxaca-New-Year-2027.pdf').promise.then(function(pdf) {
+    console.log('[NYE] PDF loaded, pages: ' + pdf.numPages);
     loading.remove();
- 
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
- 
-      /* ---- canvas (rendered at 2× for crispness) ---- */
-      const scale    = 2;
-      const viewport = page.getViewport({ scale });
- 
-      const wrapper = document.createElement('div');
-      wrapper.className = 'page-wrapper';
-      wrapper.style.width = '100%';
-      wrapper.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
-      container.appendChild(wrapper);
- 
-      const canvas = document.createElement('canvas');
-      canvas.width  = viewport.width;
-      canvas.height = viewport.height;
-      wrapper.appendChild(canvas);
- 
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
- 
-      /* ---- clickable-link overlay ---- */
-      const annotations = await page.getAnnotations();
-      const links = annotations.filter(a => a.subtype === 'Link');
-      if (!links.length) continue;
- 
-      const linkLayer = document.createElement('div');
-      linkLayer.className = 'link-layer';
-      wrapper.appendChild(linkLayer);
- 
-      // base viewport (scale 1) for coordinate math
-      const base = page.getViewport({ scale: 1 });
- 
-      links.forEach(annot => {
-        // PDF.js stores URLs in .url for safe ones, .unsafeUrl for others
-        const href = annot.url || annot.unsafeUrl || null;
-        if (!href) {
-          console.log('[NYE] Skipped link annotation — no url/unsafeUrl:', annot);
-          return;
-        }
- 
-        // rect = [x1, y1, x2, y2] in PDF coords (origin = bottom-left)
-        const [x1, y1, x2, y2] = annot.rect;
-        const left   = (x1 / base.width)  * 100;
-        const width  = ((x2 - x1) / base.width) * 100;
-        const height = ((y2 - y1) / base.height) * 100;
-        const top    = (1 - y2 / base.height) * 100;   // flip Y axis
- 
-        const a = document.createElement('a');
-        a.href   = href;
-        a.target = '_blank';
-        a.rel    = 'noopener noreferrer';
-        a.title  = 'Book now';
-        a.style.cssText =
-          `left:${left}%; top:${top}%; width:${width}%; height:${height}%;`;
- 
-        linkLayer.appendChild(a);
-        console.log(`[NYE] Link on page ${i}: ${href}  rect=[${left.toFixed(1)}%,${top.toFixed(1)}%,${width.toFixed(1)}%,${height.toFixed(1)}%]`);
+
+    function renderPage(i) {
+      if (i > pdf.numPages) {
+        console.log('[NYE] All pages rendered');
+        return;
+      }
+
+      pdf.getPage(i).then(function(page) {
+        var scale    = 2;
+        var viewport = page.getViewport({ scale: scale });
+
+        var wrapper = document.createElement('div');
+        wrapper.className = 'page-wrapper';
+        wrapper.style.width = '100%';
+        wrapper.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+        container.appendChild(wrapper);
+
+        var canvas = document.createElement('canvas');
+        canvas.width  = viewport.width;
+        canvas.height = viewport.height;
+        wrapper.appendChild(canvas);
+
+        page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise.then(function() {
+          console.log('[NYE] Page ' + i + ' canvas done');
+
+          page.getAnnotations().then(function(annotations) {
+            console.log('[NYE] Page ' + i + ' has ' + annotations.length + ' annotations');
+
+            // Log every annotation so we can see what properties exist
+            annotations.forEach(function(annot, idx) {
+              console.log('[NYE] p' + i + ' annot[' + idx + ']:', JSON.stringify({
+                subtype: annot.subtype,
+                url: annot.url || null,
+                unsafeUrl: annot.unsafeUrl || null,
+                dest: annot.dest || null,
+                newWindow: annot.newWindow,
+                rect: annot.rect,
+                annotationType: annot.annotationType
+              }));
+            });
+
+            var links = annotations.filter(function(a) { return a.subtype === 'Link'; });
+            if (links.length === 0) {
+              renderPage(i + 1);
+              return;
+            }
+
+            var linkLayer = document.createElement('div');
+            linkLayer.className = 'link-layer';
+            wrapper.appendChild(linkLayer);
+
+            var base = page.getViewport({ scale: 1 });
+
+            links.forEach(function(annot) {
+              var href = annot.url || annot.unsafeUrl || null;
+              if (!href) {
+                console.warn('[NYE] Link annotation without url/unsafeUrl:', annot);
+                return;
+              }
+
+              var x1 = annot.rect[0], y1 = annot.rect[1];
+              var x2 = annot.rect[2], y2 = annot.rect[3];
+              var left   = (x1 / base.width)  * 100;
+              var width  = ((x2 - x1) / base.width) * 100;
+              var height = ((y2 - y1) / base.height) * 100;
+              var top    = (1 - y2 / base.height) * 100;
+
+              var a = document.createElement('a');
+              a.href   = href;
+              a.target = '_blank';
+              a.rel    = 'noopener noreferrer';
+              a.title  = 'Book now';
+              a.style.cssText =
+                'left:' + left + '%; top:' + top + '%; width:' + width + '%; height:' + height + '%;';
+
+              linkLayer.appendChild(a);
+              console.log('[NYE] ✓ Link on page ' + i + ': ' + href);
+            });
+
+            renderPage(i + 1);
+          });
+        });
       });
     }
-  } catch (err) {
+
+    renderPage(1);
+
+  }).catch(function(err) {
     loading.textContent = 'Could not load the invitation. Please try refreshing.';
-    console.error('[NYE] PDF load error:', err);
-  }
-}
- 
-renderPDF();
+    console.error('[NYE] Load error:', err);
+  });
+})();
 </script>
 </body>
 </html>
