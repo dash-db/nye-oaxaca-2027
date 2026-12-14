@@ -38,7 +38,7 @@
     transition: background 0.2s;
   }
   .link-layer a:hover {
-    background: rgba(212, 169, 106, 0.2);
+    background: rgba(212, 169, 106, 0.15);
   }
 
   #loading {
@@ -60,13 +60,14 @@
 <script type="module">
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs';
 
-console.log('[NYE] pdfjsLib loaded:', !!pdfjsLib);
-
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs';
 
 const container = document.getElementById('pdf-container');
 const loading   = document.getElementById('loading');
+
+// URL pattern to detect in text content
+const URL_REGEX = /https?:\/\/[^\s)]+/gi;
 
 async function renderPDF() {
   try {
@@ -91,63 +92,115 @@ async function renderPDF() {
       wrapper.appendChild(canvas);
 
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      console.log('[NYE] Page', i, 'rendered');
 
-      // --- Annotations ---
-      const annotations = await page.getAnnotations();
-      console.log('[NYE] Page', i, 'total annotations:', annotations.length);
+      // --- Extract text to find URLs ---
+      const textContent = await page.getTextContent();
+      const base = page.getViewport({ scale: 1 });
 
-      // Dump EVERY annotation for debugging
-      for (let j = 0; j < annotations.length; j++) {
-        const a = annotations[j];
-        console.log('[NYE] p' + i + ' annot[' + j + ']:', JSON.stringify({
-          subtype: a.subtype,
-          annotationType: a.annotationType,
-          url: a.url || null,
-          unsafeUrl: a.unsafeUrl || null,
-          dest: a.dest || null,
-          action: a.action || null,
-          rect: a.rect
-        }));
+      // Collect all text items and look for URLs
+      // Text items can be split across multiple items, so concatenate nearby ones
+      const urlItems = [];
+
+      // First pass: log all text items to see what we're working with
+      console.log('[NYE] Page', i, 'text items:', textContent.items.length);
+
+      // Build full text and track which items contain URL fragments
+      for (const item of textContent.items) {
+        if (!item.str || !item.str.trim()) continue;
+
+        // Check if this text item contains a URL or part of one
+        const match = item.str.match(URL_REGEX);
+        if (match) {
+          // item.transform = [scaleX, skewX, skewY, scaleY, translateX, translateY]
+          const tx = item.transform[4];
+          const ty = item.transform[5];
+          const fontSize = Math.abs(item.transform[0]) || Math.abs(item.transform[3]);
+          const textWidth = item.width;
+
+          urlItems.push({
+            url: match[0],
+            x: tx,
+            y: ty,
+            width: textWidth,
+            height: fontSize,
+            text: item.str
+          });
+          console.log('[NYE] Found URL text on page', i, ':', match[0], 'at', tx, ty);
+        }
       }
 
-      const links = annotations.filter(a => a.subtype === 'Link');
-      console.log('[NYE] Page', i, 'link annotations:', links.length);
+      // Also look for "book" / "reserve" / "reserva" button-like text
+      // that might be a CTA linking to the booking URL
+      const ctaItems = [];
+      const CTA_WORDS = /\b(book\s*now|reserve|reserva|buy\s*tickets?|comprar|reservar)\b/i;
+      for (const item of textContent.items) {
+        if (!item.str || !item.str.trim()) continue;
+        if (CTA_WORDS.test(item.str)) {
+          const tx = item.transform[4];
+          const ty = item.transform[5];
+          const fontSize = Math.abs(item.transform[0]) || Math.abs(item.transform[3]);
+          ctaItems.push({
+            x: tx,
+            y: ty,
+            width: item.width || 100,
+            height: fontSize || 14,
+            text: item.str
+          });
+          console.log('[NYE] Found CTA text on page', i, ':', item.str, 'at', tx, ty);
+        }
+      }
 
-      if (!links.length) continue;
+      // If no URLs found in text either, log a sample of text items for debugging
+      if (urlItems.length === 0 && ctaItems.length === 0) {
+        const sample = textContent.items.filter(it => it.str && it.str.trim()).slice(0, 15);
+        console.log('[NYE] Page', i, 'sample text:', sample.map(it => it.str));
+        continue;
+      }
 
+      // Create link overlay
       const linkLayer = document.createElement('div');
       linkLayer.className = 'link-layer';
       wrapper.appendChild(linkLayer);
 
-      const base = page.getViewport({ scale: 1 });
+      // Known booking URL for this event
+      const BOOKING_URL = 'https://fareharbor.com/embeds/book/originexplorers/items/641245/availability/-106724102/book/?full-items=yes';
 
-      for (const annot of links) {
-        // Check every possible URL location
-        const href = annot.url || annot.unsafeUrl || null;
-
-        if (!href) {
-          console.warn('[NYE] Link has no url/unsafeUrl. Full annotation object keys:', Object.keys(annot));
-          console.warn('[NYE] Full annotation:', JSON.stringify(annot));
-          continue;
-        }
-
-        const [x1, y1, x2, y2] = annot.rect;
-        const left   = (x1 / base.width)  * 100;
-        const width  = ((x2 - x1) / base.width) * 100;
-        const height = ((y2 - y1) / base.height) * 100;
-        const top    = (1 - y2 / base.height) * 100;
+      // Place clickable links over URL text
+      for (const u of urlItems) {
+        const left   = (u.x / base.width) * 100;
+        const width  = (u.width / base.width) * 100;
+        const height = (u.height / base.height) * 100;
+        // PDF y=0 is bottom, so flip
+        const top    = (1 - (u.y + u.height) / base.height) * 100;
 
         const a = document.createElement('a');
-        a.href   = href;
+        a.href   = u.url;
+        a.target = '_blank';
+        a.rel    = 'noopener noreferrer';
+        a.title  = 'Open link';
+        // Add generous padding around the text
+        const pad = 0.8;
+        a.style.cssText = `left:${left - pad}%; top:${top - pad}%; width:${width + pad*2}%; height:${Math.max(height, 2) + pad*2}%;`;
+        linkLayer.appendChild(a);
+        console.log('[NYE] ✓ Link overlay placed for:', u.url);
+      }
+
+      // Place clickable links over CTA buttons (point to booking URL)
+      for (const c of ctaItems) {
+        const left   = (c.x / base.width) * 100;
+        const width  = (c.width / base.width) * 100;
+        const height = (c.height / base.height) * 100;
+        const top    = (1 - (c.y + c.height) / base.height) * 100;
+
+        const a = document.createElement('a');
+        a.href   = BOOKING_URL;
         a.target = '_blank';
         a.rel    = 'noopener noreferrer';
         a.title  = 'Book now';
-        a.style.cssText =
-          `left:${left}%; top:${top}%; width:${width}%; height:${height}%;`;
-
+        const pad = 1.5; // bigger padding for CTA buttons
+        a.style.cssText = `left:${left - pad}%; top:${top - pad}%; width:${width + pad*2}%; height:${Math.max(height, 3) + pad*2}%;`;
         linkLayer.appendChild(a);
-        console.log('[NYE] ✓ Created link on page', i, '→', href);
+        console.log('[NYE] ✓ CTA overlay placed for:', c.text);
       }
     }
 
